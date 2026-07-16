@@ -164,27 +164,67 @@ void Tensor::debug() const {
 }
 
 bool Tensor::isContiguous() const {
-    TO_BE_IMPLEMENTED();
+    size_t ndim_ = this->ndim();
+    size_t expected_stride = 1;
+    for (size_t i = 1; i <= ndim_; i++) {
+        if (_meta.strides[ndim_ - i] != expected_stride) {
+            return false;
+        }
+        expected_stride *= _meta.shape[ndim_ - i];
+    }
     return true;
 }
 
 tensor_t Tensor::permute(const std::vector<size_t> &order) const {
-    TO_BE_IMPLEMENTED();
-    return std::shared_ptr<Tensor>(new Tensor(_meta, _storage));
+    TensorMeta new_meta = _meta;
+    // 换序
+    for (size_t i = 0; i < order.size(); i++) {
+        new_meta.shape[i] = _meta.shape[order[i]];
+        new_meta.strides[i] = _meta.strides[order[i]];
+    }
+
+    return std::shared_ptr<Tensor>(new Tensor(new_meta, _storage, _offset));
 }
 
 tensor_t Tensor::view(const std::vector<size_t> &shape) const {
-    TO_BE_IMPLEMENTED();
-    return std::shared_ptr<Tensor>(new Tensor(_meta, _storage));
+    // 不连续
+    if (!this->isContiguous()) throw std::invalid_argument("cannot view non-contiguous tensor");
+
+    size_t new_numel = 1;
+    for(const size_t& num: shape) new_numel *= num;
+    // 元素总数不同
+    if (this->numel() != new_numel) throw std::invalid_argument("invalid shape");
+    
+    llaisysDataType_t dtype = _meta.dtype;
+    size_t ndim_ = shape.size();
+    std::vector<ptrdiff_t> strides(ndim_);
+    size_t stride = 1;
+    for (size_t i = 1; i <= ndim_; i++) {
+        strides[ndim_ - i] = stride;
+        stride *= shape[ndim_ - i];
+    }
+    TensorMeta new_meta{dtype, shape, strides};
+    return std::shared_ptr<Tensor>(new Tensor(new_meta, _storage, _offset));
 }
 
 tensor_t Tensor::slice(size_t dim, size_t start, size_t end) const {
-    TO_BE_IMPLEMENTED();
-    return std::shared_ptr<Tensor>(new Tensor(_meta, _storage));
+    // 修改元数据中的shape
+    TensorMeta new_meta = _meta;
+    new_meta.shape[dim] = end - start;
+    // 计算新的offset
+    size_t new_offset = _offset + start * _meta.strides[dim] * this->elementSize();
+    return std::shared_ptr<Tensor>(new Tensor(new_meta, _storage, new_offset));
 }
 
 void Tensor::load(const void *src_) {
-    TO_BE_IMPLEMENTED();
+    // 确保当前线程活跃的是本 tensor 所在的设备
+    core::context().setDevice(this->deviceType(), this->deviceId());
+    // 同步拷贝
+    core::context().runtime().api()->memcpy_sync(
+        this->data(),
+        src_,
+        this->numel() * this->elementSize(),
+        LLAISYS_MEMCPY_H2D);
 }
 
 tensor_t Tensor::contiguous() const {
